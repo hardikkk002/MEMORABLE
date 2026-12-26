@@ -9,19 +9,24 @@ const mysql   = require('mysql2');
 const cors    = require('cors');
 const path    = require('path');
 const https   = require('https');
+const bcrypt  = require('bcryptjs');
+const crypto  = require('crypto');
 
 const app  = express();
 const PORT = 3000;
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static(__dirname));
+// Serve only the web pages, never server code or SQL files
+const PAGES = ['index', 'browse', 'history', 'payments', 'subscription'];
+app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
+PAGES.forEach(p => app.get(`/${p}.html`, (req, res) => res.sendFile(path.join(__dirname, `${p}.html`))));
 
 // ── DB Connection ────────────────────────────────────────────
 const db = mysql.createConnection({
   host    : 'localhost',
   user    : 'root',          // change if needed
-  password: 'arun2006',              // your MySQL root password
+  password: process.env.DB_PASSWORD,
   database: 'netflixdb'
 });
 
@@ -39,22 +44,32 @@ const query = (sql, params) =>
 // ============================================================
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
+  if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
   try {
-    const rows = await query(
-      'SELECT User_ID, Name, Email FROM User WHERE Email=? AND Password=SHA2(?,256)',
-      [email, password]
-    );
-    if (!rows.length) return res.status(401).json({ error: 'Invalid credentials' });
-    res.json({ user: rows[0] });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    const rows = await query('SELECT User_ID, Name, Email, Password FROM User WHERE Email=?', [email]);
+    const user = rows[0];
+    let valid = false;
+    if (user && user.Password.startsWith('$2')) {
+      valid = await bcrypt.compare(password, user.Password);
+    } else if (user) {
+      // Old SHA-256 hash: verify it once, then upgrade to bcrypt
+      valid = crypto.createHash('sha256').update(password).digest('hex') === user.Password;
+      if (valid) await query('UPDATE User SET Password=? WHERE User_ID=?', [await bcrypt.hash(password, 10), user.User_ID]);
+    }
+    if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+    delete user.Password;
+    res.json({ user });
+  } catch (e) { console.error(e); res.status(500).json({ error: 'Login failed' }); }
 });
 
 app.post('/api/register', async (req, res) => {
   const { name, email, phone, password } = req.body;
+  if (!name || !email || !password) return res.status(400).json({ error: 'Name, email and password are required' });
   try {
+    const hash = await bcrypt.hash(password, 10);
     const r = await query(
-      'INSERT INTO User (Name,Email,Phone,Password) VALUES (?,?,?,SHA2(?,256))',
-      [name, email, phone, password]
+      'INSERT INTO User (Name,Email,Phone,Password) VALUES (?,?,?,?)',
+      [name, email, phone, hash]
     );
     res.json({ user_id: r.insertId, name, email });
   } catch (e) {

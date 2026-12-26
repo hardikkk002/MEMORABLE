@@ -327,3 +327,6 @@ This project was developed as a **DBMS Mini Project** to demonstrate:
 This project is built for educational purposes as part of a DBMS course mini project.
 
 ---
+
+## My contribution
+Team DBMS project. I worked mainly on the MySQL database. Later improvements: bcrypt password hashing and blocking public access to server files.
